@@ -1,5 +1,6 @@
 "use client";
 
+import { Top } from "../components/Handheld";
 import { useOfflineRuntime } from "../../lib/useOfflineRuntime";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { collection, limit, onSnapshot, orderBy, query, startAfter, where } from "firebase/firestore";
@@ -54,7 +55,7 @@ export default function WipPage() {
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
   const lastVisibleRef = useRef(null);
-  const { online, pending, lastSync } = useOfflineRuntime();
+  const { online, pending } = useOfflineRuntime();
 
   useEffect(() => {
     const constraints = [
@@ -125,37 +126,15 @@ export default function WipPage() {
 
   return (
     <main className="app-shell">
-      <header className="topbar">
-        <div className="topbar-inner">
-          <a href="/" className="brand">Locker</a>
-          <nav className="nav-tabs" aria-label="Main navigation">
-            <a href="/" className="nav-tab">Collect</a>
-            <a href="/wip" className="nav-tab active" aria-current="page">WIP</a>
-          </nav>
-          <div className="sync-status">
-            <span className={`sync-dot ${online ? "online" : ""}`} />
-            {!online ? "Offline" : pending ? `${pending} pending` : connection === "synced" ? "Synced" : connection === "cached" ? "Cached" : "Connecting"}
-          </div>
-        </div>
-      </header>
-
-      {(pending > 0 || (lastSync && Date.now() - lastSync.at < 180000 && (lastSync.added || lastSync.skipped || lastSync.failed))) && (
-        <div role="status" style={{ padding: "9px 16px", background: "#f4f6f8", color: "#233343", fontSize: 13, textAlign: "center" }}>
-          {pending > 0 && `${pending} ID${pending === 1 ? "" : "s"} saved on device · ${online ? "syncing to WIP" : "waiting for internet"}`}
-          {lastSync && Date.now() - lastSync.at < 180000 && (lastSync.added > 0 || lastSync.skipped > 0) && (
-            <span>{pending > 0 ? " · " : ""}{lastSync.added > 0 ? `${lastSync.added} sent to WIP` : ""}{lastSync.added > 0 && lastSync.skipped > 0 ? " · " : ""}{lastSync.skipped > 0 ? `${lastSync.skipped} already existed` : ""}</span>
-          )}
-          {lastSync?.failed > 0 && <span> · Sync could not finish; pending IDs will retry</span>}
-        </div>
-      )}
+      <Top tab="WIP" pending={pending} online={online} cached={connection==="cached"}/>
       <div className={styles.shell}>
         <section className={styles.heading}>
           <div>
-            <p className={styles.eyebrow}>Package queue</p>
+
             <h1>Work in Progress</h1>
-            <p>Packages submitted for processing. Sign-outs are handled by the owner.</p>
+
           </div>
-          <a className={styles.collectLink} href="/">+ Collect IDs</a>
+
         </section>
 
         <section className={styles.panel} aria-label="WIP packages">

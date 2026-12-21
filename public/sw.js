@@ -1,10 +1,10 @@
 /* Locker employee PWA: cache app shell/assets, never cache Firestore/API writes.
    Deploy as a same-origin file at /sw.js, scope /. */
-const VERSION = "locker-offline-2026-12-20-v2";
+const VERSION = "locker-offline-2026-12-21-v3";
 const PAGES = `${VERSION}:pages`;
 const ASSETS = `${VERSION}:assets`;
-const APP_ROUTES = new Set(["/", "/wip"]);
-const APP_SHELL = ["/", "/wip", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-icon.png"];
+const APP_ROUTES = new Set(["/", "/pending", "/wip"]);
+const APP_SHELL = ["/", "/pending", "/wip", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-icon.png"];
 
 async function cacheResponse(cacheName, request, response) {
   if (response && response.ok && response.type !== "opaque") {
@@ -29,7 +29,7 @@ async function installShell() {
   const pages = await caches.open(PAGES);
   const assets = await caches.open(ASSETS);
   const staticFiles = new Set();
-  // Fail installation if either core route can't be cached. That prevents an
+  // Fail installation if a core route can't be cached. That prevents an
   // installed app from falsely claiming to be ready offline.
   for (const route of APP_ROUTES) {
     const response = await fetch(new Request(route, { cache: "reload", credentials: "same-origin" }));
@@ -83,7 +83,7 @@ self.addEventListener("fetch", (event) => {
         return response;
       } catch (error) {
         if (!cachedPage) throw error;
-        const offlinePage = await caches.match(cachedPage);
+        const offlinePage = await (await caches.open(PAGES)).match(cachedPage);
         if (offlinePage) return offlinePage;
         throw error;
       }

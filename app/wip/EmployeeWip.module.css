@@ -69,3 +69,15 @@
   .pagination { padding: 13px 15px; }
   .note { margin: -3px 15px 16px; }
 }
+
+@media (max-width:820px), (pointer:coarse) {
+  .inputLabel,.summary,.signedBy,.subtext,.status,.statusDetail,.pagination,.pagination button,.empty p,.error,.note {font-size:1rem;line-height:1.4;}
+  .subtext,.statusDetail,.note,.summary {color:#475569;}
+  .id {font-size:1.4rem;}
+  .status {white-space:normal;}
+  .item,.pagination,.summary {flex-wrap:wrap;}
+  .statusBlock {max-width:100%;align-items:flex-start;}
+  .statusDetail {text-align:left;}
+  .item {flex-direction:column;}
+  .pagination button,.search,.select {min-height:48px;}
+}

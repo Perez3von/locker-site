@@ -5,6 +5,8 @@
 import { useOfflineRuntime } from "../lib/useOfflineRuntime";
 import { notifyQueueChanged, queueWip, pendingEntries, readStoredDraft, writeStoredDraft } from "../lib/offlineQueue";
 
+import MobileCollect from "./components/MobileCollect";
+import { validId } from "../lib/scanIds";
 import BarcodeCamera from "./components/BarcodeCamera";
 
 import controls from "./CollectControls.module.css";
@@ -229,7 +231,18 @@ function ScanIcon() {
 
 
 
+// Choose once on launch so rotation never interrupts a scan or a dialog.
+const CAMERA_ENABLED = false;
 export default function Home() {
+  const [mobile, setMobile] = useState(null);
+  useEffect(() => {
+    setMobile(window.matchMedia("(max-width: 820px), (pointer: coarse)").matches);
+  }, []);
+  if (mobile === null) return <main role="status" style={{padding:24}}>Loading collection…</main>;
+  return mobile ? <MobileCollect /> : <DesktopCollect />;
+}
+
+function DesktopCollect() {
 
   const inputRef = useRef(null);
 
@@ -555,6 +568,7 @@ export default function Home() {
 
 
 
+    if (parseIds(input).some(id => !validId(id))) return showMessage("Enter only 7-digit IST IDs.", "error");
     stageIds(input);
 
 
@@ -607,6 +621,7 @@ export default function Home() {
 
 
 
+      if (!validId(parsed[0])) return showMessage("Enter only 7-digit IST IDs.", "error");
       stageIds(input);
 
       setInput("");
@@ -679,9 +694,9 @@ export default function Home() {
 
     const id = normalizeId(editValue);
 
-    if (!id || /[\s,;]/.test(id)) {
+    if (!validId(id)) {
 
-      showMessage("Enter one valid ID", "error");
+      showMessage("Enter a 7-digit IST ID", "error");
 
       return;
 
@@ -863,6 +878,7 @@ export default function Home() {
 
 
 
+            <a href="/pending" className="nav-tab">Pending ({pending})</a>
             <a
 
               href="/wip"
@@ -1009,7 +1025,7 @@ export default function Home() {
 
         <section className="collector-card">
 
-          <div className={controls.quickBar}>
+          {CAMERA_ENABLED && <div className={controls.quickBar}>
 
             <div className={controls.cameraCopy}>
 
@@ -1043,9 +1059,7 @@ export default function Home() {
 
             </button>
 
-          </div>
-
-
+          </div>}
 
           <div className="collector-label">
 
@@ -1177,7 +1191,7 @@ export default function Home() {
 
 
 
-          {cameraOpen && <BarcodeCamera
+          {CAMERA_ENABLED && cameraOpen && <BarcodeCamera
 
             replaceId={rescanId}
 
@@ -1221,16 +1235,6 @@ export default function Home() {
 
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
 
-                  <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
-
-                    <input type="checkbox" checked={draftIds.length > 0 && draftIds.every((id) => selectedIds.has(id))}
-
-                      onChange={(e) => setSelectedIds(e.target.checked ? new Set(draftIds) : new Set())} />
-
-                    Select all
-
-                  </label>
-
                   {selectedIds.size > 0 && <button className="quiet-button" disabled={sending || Boolean(storageError) || !signatureName.trim()} onClick={() => handleSendToWip(true)}>Send selected ({selectedIds.size}) to WIP</button>}
 
                   {selectedIds.size > 0 && <button className="quiet-button danger-text" onClick={removeSelectedDraft}>Remove selected ({selectedIds.size})</button>}
@@ -1273,7 +1277,7 @@ export default function Home() {
 
                     <button className="chip-remove" title="Edit ID" aria-label={`Edit ${id}`} onClick={() => { setEditId(id); setEditValue(id); }}>✎</button>
 
-                    <button className="chip-remove" title="Rescan ID" aria-label={`Rescan ${id}`} onClick={() => { setRescanId(id); setCameraOpen(true); }}>▣</button>
+                    {CAMERA_ENABLED && <button className="chip-remove" title="Rescan ID" aria-label={`Rescan ${id}`} onClick={() => { setRescanId(id); setCameraOpen(true); }}>▣</button>}
 
                     <button className="chip-remove" onClick={() => removeDraft(id)} aria-label={`Remove ${id}`}>×</button>
 

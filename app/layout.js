@@ -12,7 +12,7 @@ export const metadata = {
   icons: { icon: [{ url: "/icon-192.png", sizes: "192x192" }], apple: "/apple-icon.png" },
 };
 
-export const viewport = { themeColor: "#ffffff", width: "device-width", initialScale: 1 };
+export const viewport = { themeColor: "#ffffff", width: "device-width", initialScale: 1, interactiveWidget: "resizes-content" };
 
 export default function RootLayout({ children }) {
   return (
