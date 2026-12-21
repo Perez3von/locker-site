@@ -15,7 +15,7 @@ service cloud.firestore {
       // Staff can add a NEW WIP record. They cannot assign processing
       // status, completion metadata, automation IDs, or other privileged fields.
       allow create: if request.resource.data.keys().hasOnly([
-          "internalId", "signatureName", "status", "createdAt", "updatedAt"
+          "internalId", "signatureName", "status", "createdAt", "updatedAt", "wipStamp"
         ])
         && request.resource.data.keys().hasAll([
           "internalId", "signatureName", "status", "createdAt", "updatedAt"
@@ -26,6 +26,11 @@ service cloud.firestore {
         && request.resource.data.signatureName is string
         && request.resource.data.signatureName.size() >= 1
         && request.resource.data.signatureName.size() <= 250
+        && (!("wipStamp" in request.resource.data) || (
+          request.resource.data.wipStamp is string
+          && request.resource.data.wipStamp.matches("^ · [0-9]{2}/[0-9]{2}/[0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} E[SD]T$")
+          && request.resource.data.signatureName.size() <= 224
+        ))
         && request.resource.data.status == "wip"
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time;

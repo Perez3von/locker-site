@@ -1,6 +1,6 @@
 /* Locker employee PWA: cache app shell/assets, never cache Firestore/API writes.
    Deploy as a same-origin file at /sw.js, scope /. */
-const VERSION = "locker-offline-2026-10-21-v1";
+const VERSION = "locker-offline-2026-12-20-v2";
 const PAGES = `${VERSION}:pages`;
 const ASSETS = `${VERSION}:assets`;
 const APP_ROUTES = new Set(["/", "/wip"]);

@@ -783,8 +783,8 @@ export default function Home() {
     if ((selectedOnly ? selectedIds.size === 0 : draftIds.length === 0) || sending) return;
     const sendingIds = selectedOnly ? draftIds.filter((id) => selectedIds.has(id)) : [...draftIds];
     const assignedName = signatureName.trim();
-    if (!assignedName || assignedName.length > 250) {
-      showMessage("Enter a Signed By name (1–250 characters) before sending to WIP.", "error");
+    if (!assignedName || assignedName.length > 224) {
+      showMessage("Enter a Signed By name (1–224 characters) before sending to WIP.", "error");
       return;
     }
     setSending(true);
@@ -1085,7 +1085,7 @@ export default function Home() {
 
           <label className={controls.nameField}>
 
-            <span>Signed By <span className={controls.fieldNote}>· Assigned to IDs sent to WIP</span></span>
+            <span>Signed By <span className={controls.fieldNote}>· WIP date and time added on send</span></span>
 
             <input
 
@@ -1093,7 +1093,7 @@ export default function Home() {
 
               onChange={(event) => setSignatureName(event.target.value)}
 
-              maxLength={250}
+              maxLength={224}
 
               placeholder="Enter the name to appear on the sign-out"
 

@@ -3,6 +3,7 @@
 import { useOfflineRuntime } from "../../lib/useOfflineRuntime";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { collection, limit, onSnapshot, orderBy, query, startAfter, where } from "firebase/firestore";
+import { signedBy } from "../../lib/wipSignature";
 import { db } from "../../lib/firebase";
 import styles from "./EmployeeWip.module.css";
 
@@ -73,7 +74,7 @@ export default function WipPage() {
         return {
           id: document.id,
           internalId: String(data.internalId || document.id),
-          signatureName: typeof data.signatureName === "string" ? data.signatureName : "Not assigned",
+          signatureName: signedBy(data) || "Not assigned",
           automationStatus: normalizeStatus(data.automationStatus),
           createdAt: asMillis(data.createdAt),
         };

@@ -39,3 +39,20 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Local credentials and automation output
+serviceAccountKey*.json
+*firebase-adminsdk*.json
+*.key
+*.p12
+*.pfx
+.automation-queue/
+logs/
+*.log
+*.log.*
+/worker/
+/app/api/automation/
+/app/automation-test/
+/app/completed/
+/playwright-report/
+/test-results/
