@@ -29,7 +29,7 @@ export function Top({tab, pending, online, cached}) {
   </header>;
 }
 
-export function Dialog({title, close, children, action, label, busy, disabled, danger, error, cancel="Cancel", tall=false}) {
+export function Dialog({title, tools, close, children, action, label, busy, disabled, danger, error, cancel="Cancel", tall=false}) {
   const ref=useRef(null);
   useEffect(()=>{
     const dialog=ref.current;
@@ -37,7 +37,13 @@ export function Dialog({title, close, children, action, label, busy, disabled, d
     document.body.style.overflow="hidden";
     dialog.showModal();
     const field=dialog.querySelector("[data-focus]");
-    if(field) field.focus();
+    if(field) {
+      field.focus();
+      if(field.tagName==="TEXTAREA"){
+        field.setSelectionRange(field.value.length,field.value.length);
+        field.scrollTop=field.scrollHeight;
+      }
+    }
     const viewport=window.visualViewport;
     function fit() {
       if(viewport) dialog.style.setProperty("--visible",viewport.height+"px");
@@ -52,7 +58,7 @@ export function Dialog({title, close, children, action, label, busy, disabled, d
   },[]);
   return <dialog className={s.dialog} ref={ref} aria-label={title} onCancel={event=>{event.preventDefault();if(!busy)close();}}>
     <div className={tall?s.tall:s.sheet}>
-      <div className={s.head}><h2>{title}</h2></div>
+      <div className={s.head}><h2>{title}</h2>{tools}</div>
       <div className={s.body}>{children}</div>
       {error && <div className={s.error} role="alert">{error}</div>}
       <div className={s.actions}>

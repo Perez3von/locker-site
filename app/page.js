@@ -6,7 +6,7 @@ import { useOfflineRuntime } from "../lib/useOfflineRuntime";
 import { notifyQueueChanged, queueWip, pendingEntries, readStoredDraft, writeStoredDraft } from "../lib/offlineQueue";
 
 import MobileCollect from "./components/MobileCollect";
-import { validId } from "../lib/scanIds";
+import { validId, scanInput } from "../lib/scanIds";
 import BarcodeCamera from "./components/BarcodeCamera";
 
 import controls from "./CollectControls.module.css";
@@ -1131,15 +1131,7 @@ function DesktopCollect() {
 
             value={input}
 
-            onChange={(event) =>
-
-              setInput(
-
-                event.target.value
-
-              )
-
-            }
+            onChange={event=>setInput(scanInput(input,event.target.value,event.target.selectionStart))}
 
             onKeyDown={handleKeyDown}
 
@@ -1165,7 +1157,7 @@ function DesktopCollect() {
 
 
 
-              Scanner Enter adds one ID
+              Enter one 7-digit IST ID per line
 
             </div>
 
@@ -1177,7 +1169,7 @@ function DesktopCollect() {
 
               onClick={handleStage}
 
-              disabled={!input.trim()}
+              disabled={!input.trim() || parseIds(input).some(id=>!validId(id))}
 
             >
 

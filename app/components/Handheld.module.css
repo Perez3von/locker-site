@@ -59,7 +59,7 @@
 .dialog::backdrop {background:#071b37a6;}
 .sheet,.tall {display:flex;flex-direction:column;max-height:min(100dvh,var(--visible,100dvh));}
 .tall {height:min(90dvh,760px);}
-.head {padding:19px 18px 12px;}
+.head {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 18px 8px;}
 .body {min-height:0;overflow:auto;padding:8px 18px 16px;overscroll-behavior:contain;}
 .tall .body {display:flex;flex-direction:column;flex:1;gap:12px;}
 .tall .body>* {flex-shrink:0;}
@@ -110,3 +110,6 @@
   .switch input:before {display:none;}
   .primary,.secondary,.more,.signature,.tools button,.danger {border:2px solid ButtonText;}
 }
+
+.switch + .switch {border-top:1px solid #d6dfeb;padding-block:12px;}
+.scanField textarea[aria-invalid="true"] {border-color:#ad2537;}
