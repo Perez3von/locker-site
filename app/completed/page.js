@@ -6,11 +6,13 @@ import {
   deleteCompletedMatching,
   deleteCompletedSelected,
   getCompletedCount,
-  getCompletedPage,
+  getCompletedPage, searchCompletedIds, COMPLETED_PAGE_SIZE,
 } from "../../lib/firebase";
+import { parseCompletedIds } from "../../lib/completedSearch";
 import styles from "./CompletedPage.module.css";
 
 const EMPTY_FILTERS = Object.freeze({
+  idText: "",
   startDate: "",
   endDate: "",
   completionType: "",
@@ -42,6 +44,7 @@ function localDayKey(value) {
 
 function filtersSummary(filters) {
   const parts = [];
+  if (filters.ids?.length) parts.push(`${filters.ids.length} unique ID${filters.ids.length === 1 ? "" : "s"}`);
   if (filters.startDate) parts.push(`from ${filters.startDate}`);
   if (filters.endDate) parts.push(`through ${filters.endDate}`);
   if (filters.completionType) parts.push(completionLabel(filters.completionType));
@@ -64,7 +67,13 @@ export default function CompletedPage() {
   const [cursors, setCursors] = useState([null]);
   const [pageIndex, setPageIndex] = useState(0);
   const [lastDocument, setLastDocument] = useState(null);
-  const [items, setItems] = useState([]);
+  const [pageItems, setItems] = useState([]);
+  const [searchResult, setSearchResult] = useState(null);
+  const draftIds = useMemo(() => parseCompletedIds(draft.idText), [draft.idText]);
+  const searching = Boolean(applied.ids?.length);
+  const items = useMemo(() => searching
+    ? (searchResult?.items || []).slice(pageIndex * COMPLETED_PAGE_SIZE, (pageIndex+1) * COMPLETED_PAGE_SIZE)
+    : pageItems, [searching, searchResult, pageItems, pageIndex]);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -96,9 +105,15 @@ export default function CompletedPage() {
     let cancelled = false;
     setLoading(true);
     setError("");
-    getCompletedPage(activeCursor, applied)
+    setSearchResult(null);
+    (searching ? searchCompletedIds(applied) : getCompletedPage(activeCursor, applied))
       .then(result => {
         if (cancelled) return;
+        if (searching) {
+          setSearchResult(result);
+          setSelected(new Set());
+          return;
+        }
         setItems(result.items);
         setLastDocument(result.lastDocument);
         setHasMore(result.hasMore);
@@ -112,7 +127,7 @@ export default function CompletedPage() {
       })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [activeCursor, applied, refreshKey]);
+  }, [activeCursor, applied, refreshKey, searching]);
 
   const groups = useMemo(() => {
     const map = new Map();
@@ -125,7 +140,7 @@ export default function CompletedPage() {
   }, [items]);
 
   const allSelected = items.length > 0 && items.every(item => selected.has(item.internalId));
-  const filtersActive = Boolean(applied.startDate || applied.endDate || applied.completionType || applied.signatureName);
+  const filtersActive = Boolean(searching || applied.startDate || applied.endDate || applied.completionType || applied.signatureName);
 
   function resetPagination() {
     setCursors([null]);
@@ -137,7 +152,7 @@ export default function CompletedPage() {
   function applyFilters(event) {
     event?.preventDefault?.();
     try {
-      const next = { ...draft, signatureName: draft.signatureName.trim() };
+      const next = { ...draft, ids: draftIds, signatureName: draft.signatureName.trim() };
       validateDates(next);
       setError("");
       setNotice("");
@@ -156,15 +171,19 @@ export default function CompletedPage() {
     setNotice("");
   }
 
+  const canAdvance = searching ? (pageIndex+1)*COMPLETED_PAGE_SIZE < (searchResult?.items.length || 0) : hasMore && Boolean(lastDocument);
+
   function nextPage() {
-    if (loading || !hasMore || !lastDocument) return;
-    setCursors(current => [...current.slice(0, pageIndex + 1), lastDocument]);
+    if (loading || !canAdvance) return;
+    setSelected(new Set());
+    if (!searching) setCursors(current => [...current.slice(0, pageIndex + 1), lastDocument]);
     setPageIndex(index => index + 1);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function previousPage() {
     if (loading || pageIndex === 0) return;
+    setSelected(new Set());
     setPageIndex(index => index - 1);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -194,6 +213,7 @@ export default function CompletedPage() {
   async function openDeleteDialog(mode) {
     if (loading || deleting) return;
     if (mode === "selected" && !selected.size) return;
+    if (mode === "filtered" && (searching || draftIds.length)) return;
     if (mode === "filtered" && !applied.endDate) {
       setError("Choose and apply an end date before deleting matching history.");
       return;
@@ -302,14 +322,26 @@ export default function CompletedPage() {
         <div className={styles.heading}>
           <div>
             <h1>Completed</h1>
-            <p>Browse signed-out history without loading the entire database.</p>
+
           </div>
-          <div className={styles.pageCount}><span>Current page</span><strong>{items.length}</strong><small>up to 50 records</small></div>
+          <div className={styles.pageCount}>{searching && searchResult ? <><span>Matched</span><strong>{searchResult.items.length} / {applied.ids.length}</strong></> : <><span>Current page</span><strong>{items.length}</strong></>}</div>
         </div>
 
         <section className={styles.panel} aria-label="Completed filters">
-          <div className={styles.sectionTitle}><strong>Find records</strong><span>Filters run in Firestore, not after downloading history.</span></div>
+          <div className={styles.sectionTitle}><strong>Find records</strong></div>
           <form onSubmit={applyFilters} className={styles.filters}>
+            <label className={`${styles.field} ${styles.idField}`}>
+              <span>Internal IDs{draftIds.length ? ` · ${draftIds.length} unique` : ""}</span>
+              <textarea rows={2} placeholder="Type, paste or scan one or more IDs" value={draft.idText}
+                spellCheck={false} autoComplete="off" autoCapitalize="characters"
+                onChange={event => setDraft(old => ({ ...old, idText: event.target.value }))}
+                onKeyDown={event => {
+                  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+                    event.preventDefault();
+                    if (!loading && !deleting) event.currentTarget.form.requestSubmit();
+                  }
+                }} />
+            </label>
             <label className={styles.field}><span>From date</span><input type="date" value={draft.startDate} onChange={event => setDraft(old => ({ ...old, startDate: event.target.value }))} /></label>
             <label className={styles.field}><span>Through date</span><input type="date" value={draft.endDate} onChange={event => setDraft(old => ({ ...old, endDate: event.target.value }))} /></label>
             <label className={styles.field}><span>Completion reason</span>
@@ -321,10 +353,15 @@ export default function CompletedPage() {
             </label>
             <label className={styles.field}><span>Signed By</span><input type="text" maxLength={250} placeholder="RETAG, RTS, name (exact)" value={draft.signatureName} onChange={event => setDraft(old => ({ ...old, signatureName: event.target.value }))} /></label>
             <div className={styles.filterActions}>
-              <button type="submit" className={styles.primaryButton} disabled={loading || deleting}>Apply filters</button>
+              <button type="submit" className={styles.primaryButton} disabled={loading || deleting}>{draftIds.length ? "Search IDs" : "Apply filters"}</button>
               <button type="button" className={styles.secondaryButton} onClick={clearFilters} disabled={loading || deleting}>Clear</button>
             </div>
           </form>
+          {searching && searchResult && <div className={styles.searchSummary} role="status">
+            <strong>{searchResult.items.length} of {applied.ids.length} matched</strong>
+            {searchResult.missing.length > 0 && <details><summary>Not in Completed ({searchResult.missing.length})</summary><p>{searchResult.missing.join(", ")}</p></details>}
+            {searchResult.excluded.length > 0 && <details><summary>Hidden by filters ({searchResult.excluded.length})</summary><p>{searchResult.excluded.join(", ")}</p></details>}
+          </div>}
           {filtersActive && <p className={styles.activeFilters}><strong>Showing:</strong> {filtersSummary(applied)}</p>}
         </section>
 
@@ -337,7 +374,7 @@ export default function CompletedPage() {
             <span className={styles.selectedCount}>{selected.size ? `${selected.size} selected` : `Page ${pageIndex + 1}`}</span>
             <div className={styles.toolbarActions}>
               {selected.size > 0 && <button type="button" className={styles.dangerButton} disabled={loading || deleting} onClick={() => openDeleteDialog("selected")}>Delete selected ({selected.size})</button>}
-              <button type="button" className={styles.outlineDanger} disabled={!applied.endDate || loading || deleting} onClick={() => openDeleteDialog("filtered")} title={!applied.endDate ? "Apply an end date to enable historical cleanup" : "Delete all completed records matching your active filters"}>Delete matching history</button>
+              {!searching && !draftIds.length && <button type="button" className={styles.outlineDanger} disabled={!applied.endDate || loading || deleting} onClick={() => openDeleteDialog("filtered")} title={!applied.endDate ? "Apply an end date to enable historical cleanup" : "Delete all completed records matching your active filters"}>Delete matching history</button>}
             </div>
           </div>
 
@@ -367,7 +404,7 @@ export default function CompletedPage() {
           <div className={styles.pagination}>
             <button className={styles.secondaryButton} type="button" onClick={previousPage} disabled={loading || deleting || pageIndex === 0}>Previous</button>
             <span>Page {pageIndex + 1} · {items.length} shown</span>
-            <button className={styles.secondaryButton} type="button" onClick={nextPage} disabled={loading || deleting || !hasMore}>Next</button>
+            <button className={styles.secondaryButton} type="button" onClick={nextPage} disabled={loading || deleting || !canAdvance}>Next</button>
           </div>
         </section>
         <section className={styles.panel} aria-label="Local job file cleanup">

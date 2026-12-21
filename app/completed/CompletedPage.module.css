@@ -99,3 +99,14 @@
 .cleanupHint { color:#808896; font-size:12px; line-height:1.5; padding:0 22px 18px; margin:0; }
 .cleanupResult { margin:0 22px 12px; padding:10px 12px; color:#526171; background:#f4f6f9; border-radius:9px; font-size:12px; overflow-wrap:anywhere; }
 @media(max-width:720px) { .cleanupControls { padding:16px 15px 12px; } .cleanupControls button { width:100%; } .cleanupHint { padding:0 15px 16px; } }
+
+.idField { grid-column:1 / -1; }
+.idField textarea {
+  box-sizing:border-box; width:100%; min-width:0; resize:vertical;
+  padding:11px 12px; border:1px solid #dce2eb; border-radius:10px;
+  color:#202735; background:#fff; font:inherit; font-size:16px; line-height:1.5;
+}
+.idField textarea:focus { outline:none; border-color:#4086de; box-shadow:0 0 0 3px rgba(64,134,222,.13); }
+.searchSummary { padding:14px 20px; display:grid; gap:9px; border-top:1px solid #e7edf5; color:#253b57; font-size:15px; }
+.searchSummary summary { cursor:pointer; color:#285e9a; }
+.searchSummary p { margin:8px 0 0; overflow-wrap:anywhere; line-height:1.6; user-select:all; }

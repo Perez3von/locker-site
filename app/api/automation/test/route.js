@@ -1,3 +1,4 @@
+import { signedBy } from "../../../../lib/wipSignature";
 import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -50,27 +51,32 @@ export async function POST(request) {
     }
 
     const method = body.method === undefined ? "individual" : body.method;
-    if (method !== "individual" && method !== "batch") {
+    if (method !== "individual" && method !== "batch" && method !== "bulkV2") {
       return Response.json({ error: "Unknown sign-out method." }, { status: 400 });
     }
     if (method === "batch" && (ids.length < 1 || ids.length > 30)) {
-      return Response.json({ error: "Batch requires 1–30 Internal IDs." }, { status: 400 });
+      return Response.json({ error: "Select 1–30 Internal IDs." }, { status: 400 });
     }
 
     const db = await getAdminDb();
     await fs.mkdir(QUEUE_DIR, { recursive: true });
-    if (method === "batch") {
-      // One Firestore transaction claims the entire batch or nothing.
+    if (method !== "individual") {
+      // Batch requires every item. Bulk v2 skips unavailable claims independently.
       // All reads must occur before all writes in a Firestore transaction.
       const jobId = crypto.randomUUID();
       const refs = ids.map(id => db.collection("items").doc(id));
-      let signatureField;
+      let selection;
       try {
-        signatureField = await db.runTransaction(async tx => {
+        selection = await db.runTransaction(async tx => {
           const snapshots = await Promise.all(refs.map(ref => tx.get(ref)));
-          const names = [];
+          const names = [], accepted = [], skippedReasons = {};
           for (let i = 0; i < snapshots.length; i++) {
             const snap = snapshots[i];
+            if (method === "bulkV2" && (!snap.exists || snap.data().status !== "wip" ||
+                LOCKED.has(snap.data().automationStatus))) {
+              skippedReasons[ids[i]] = "Item unavailable or already processing.";
+              continue;
+            }
             if (!snap.exists || snap.data().status !== "wip") {
               throw new Error(`${ids[i]} is not in WIP. No items were queued.`);
             }
@@ -78,38 +84,42 @@ export async function POST(request) {
               throw new Error(`${ids[i]} is already queued, processing, or needs review. No items were queued.`);
             }
             const record = snap.data();
-            const assignedName = typeof record.signatureName === "string"
-              ? record.signatureName.trim() : "RETAG";
-            if (!assignedName || assignedName.length > 250) {
+            const assignedName = signedBy(record, override);
+            if (method === "batch" && (!assignedName || assignedName.length > 250)) {
               throw new Error(`${ids[i]} has an invalid Signed By value.`);
             }
+            accepted.push(ids[i]);
             names.push(assignedName);
           }
-          const chosen = override ?? names[0];
-          if (!override && names.some(name => name !== chosen)) {
-            throw new Error("Batch requires one Signed By value. Selected IDs differ; enable override in WIP.");
+          const chosen = names[0];
+          if (method === "batch" && names.some(name => name !== chosen)) {
+            throw new Error("Batch requires one name and WIP time. Use Bulk v2 for different send times.");
           }
-          for (const ref of refs) {
+          for (const id of accepted) {
+            const ref = refs[ids.indexOf(id)];
             tx.update(ref, {
               automationStatus: "queued",
               automationJobId: jobId,
-              automationMethod: "batch",
-              automationBatchIds: ids,
+              automationMethod: method,
+              automationBatchIds: accepted,
               automationUpdatedAt: FieldValue.serverTimestamp(),
               automationError: null,
             });
           }
-          return chosen;
+          return {accepted, skippedReasons, signatureFields: Object.fromEntries(accepted.map((id,i) => [id,names[i]]))};
         });
       } catch (error) {
         return Response.json({ error: error.message }, { status: 409 });
       }
 
+      const {accepted, skippedReasons, signatureFields} = selection;
+      const skipped = Object.keys(skippedReasons);
+      if (!accepted.length) return Response.json({queued:false, method, count:0, jobs:[], skipped, skippedReasons});
       const job = {
         id: jobId,
-        method: "batch",
-        packageIds: ids,
-        signatureField,
+        method,
+        packageIds: accepted,
+        ...(method === "batch" ? { signatureField: signatureFields[ids[0]] } : { signatureFields }),
         canvasSignature: "IST",
         status: "queued",
         createdAt: new Date().toISOString(),
@@ -134,8 +144,8 @@ export async function POST(request) {
         });
         throw error;
       }
-      return Response.json({ queued: true, method: "batch", count: ids.length,
-        jobs: [{ jobId, packageIds: ids }], skipped: [], skippedReasons: {} });
+      return Response.json({ queued: true, method, count: accepted.length,
+        jobs: [{ jobId, packageIds: accepted }], skipped, skippedReasons });
     }
 
     const jobs = [];
@@ -157,10 +167,7 @@ export async function POST(request) {
         }
 
         // Legacy WIP items created before this feature had no signatureName.
-        const assignedName = typeof record.signatureName === "string"
-          ? record.signatureName.trim()
-          : "RETAG";
-        const signatureField = override ?? assignedName;
+        const signatureField = signedBy(record, override);
         if (!signatureField || signatureField.length > 250) {
           return { ok: false, reason: "Saved Signed By name is invalid" };
         }

@@ -1,5 +1,6 @@
 "use client";
 
+import { signedBy as formatSignature } from "../../lib/wipSignature";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { collection, onSnapshot, orderBy, query, where } from "firebase/firestore";
@@ -87,7 +88,7 @@ export default function WipPage() {
   const [removingId, setRemovingId] = useState(null);
   const [queueing, setQueueing] = useState(false);
   const [overrideSignedBy, setOverrideSignedBy] = useState(false);
-  const [signoutMethod, setSignoutMethod] = useState("individual");
+  const [signoutMethod, setSignoutMethod] = useState("bulkV2");
   const [signedBy, setSignedBy] = useState("");
   const [message, setMessage] = useState(null);
   const [reviewingId, setReviewingId] = useState(null);
@@ -113,15 +114,15 @@ export default function WipPage() {
           internalId: normalizedId(data.internalId || document.id),
           createdAt: millis(data.createdAt),
           automationStatus: String(data.automationStatus || "ready").toLowerCase(),
-          automationMethod: data.automationMethod === "batch" ? "batch" : "individual",
+          automationMethod: ["batch", "bulkV2"].includes(data.automationMethod) ? data.automationMethod : "individual",
           automationBatchIds: Array.isArray(data.automationBatchIds) ? data.automationBatchIds : null,
           automationError: typeof data.automationError === "string" ? data.automationError : "",
           automationStage: typeof data.automationStage === "string" ? data.automationStage : "",
           automationJobId: typeof data.automationJobId === "string" ? data.automationJobId : "",
           automationUpdatedAt: millis(data.automationUpdatedAt),
           automationStartedAt: millis(data.automationStartedAt),
-          signatureName: typeof data.signatureName === "string"
-            ? (data.signatureName.trim() || "Name missing") : "RETAG",
+          wipStamp: data.wipStamp || "",
+          signatureName: formatSignature(data) || "Name missing",
         };
       }));
       setConnected(!snapshot.metadata.fromCache);
@@ -169,7 +170,9 @@ export default function WipPage() {
   const selectedItems = useMemo(() => items.filter(item => selected.has(item.internalId)), [items, selected]);
   const selectedNames = useMemo(() => [...new Set(selectedItems.map(item => item.signatureName))], [selectedItems]);
   const batchRequiresOverride = signoutMethod === "batch" && selectedNames.length > 1;
-  const batchSelectionInvalid = signoutMethod === "batch" && (selected.size < 1 || selected.size > 30);
+  const mixedTimes = signoutMethod === "batch" && new Set(selectedItems.map(item => item.wipStamp)).size > 1;
+  const selectionLimit = signoutMethod === "batch" ? 30 : 200;
+  const batchSelectionInvalid = selected.size < 1 || selected.size > selectionLimit;
   const allVisibleSelected = visibleSelectable.length > 0 && visibleSelectable.every(item => selected.has(item.internalId));
 
   const groups = useMemo(() => {
@@ -226,7 +229,7 @@ export default function WipPage() {
       const response = await fetch("/api/automation/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: [item.internalId], method: "individual" }),
+        body: JSON.stringify({ ids: [item.internalId], method: item.automationMethod === "bulkV2" ? "bulkV2" : "individual" }),
       });
       const data = await response.json();
       if (!response.ok || !data.queued) {
@@ -258,7 +261,7 @@ export default function WipPage() {
     setCancelingId(item.internalId);
     try {
       await cancelQueuedWipJob(item.internalId);
-      notify(item.automationMethod === "batch" ? `The queued batch containing ${item.internalId} was canceled for all its members.` : `${item.internalId} removed from the queue. It can be submitted again.`);
+      notify(item.automationMethod !== "individual" ? `The queued batch containing ${item.internalId} was canceled for all its members.` : `${item.internalId} removed from the queue. It can be submitted again.`);
     } catch (error) {
       notify(error?.message || "Could not cancel queued job.", "error");
     } finally {
@@ -305,7 +308,7 @@ export default function WipPage() {
   async function signOutSelected() {
     if (busy || !selected.size) return;
     if (batchSelectionInvalid) {
-      notify("Batch requires 1–30 selected Internal IDs.", "error");
+      notify(`Select 1–${selectionLimit} Internal IDs.`, "error");
       return;
     }
     if (batchRequiresOverride && !overrideSignedBy) {
@@ -336,7 +339,7 @@ export default function WipPage() {
       const accepted = Number(data.count) || 0;
       const skipped = Array.isArray(data.skipped) ? data.skipped.length : 0;
       if (accepted > 0) setSelected(new Set());
-      notify(accepted > 0 ? `${accepted} item${accepted === 1 ? "" : "s"} queued for ${signoutMethod === "batch" ? "one batch signature" : "individual sign-out"}${skipped ? `; ${skipped} skipped because they are unavailable or already processing` : ""}.` : "No items were queued. They may have changed status. Refresh and review the list.", accepted > 0 ? "success" : "error");
+      notify(accepted > 0 ? `${accepted} item${accepted === 1 ? "" : "s"} queued for ${signoutMethod === "batch" ? "one batch signature" : signoutMethod === "bulkV2" ? "Bulk v2" : "individual sign-out"}${skipped ? `; ${skipped} skipped because they are unavailable or already processing` : ""}.` : "No items were queued. They may have changed status. Refresh and review the list.", accepted > 0 ? "success" : "error");
     } catch (error) {
       notify(error?.message || "Could not queue selected items.", "error");
     } finally {
@@ -382,7 +385,7 @@ export default function WipPage() {
     setEditingId(null);
     setEditingValue("");
     setEditingSignatureId(item.internalId);
-    setEditingSignatureValue(item.signatureName === "Name missing" ? "" : item.signatureName);
+    setEditingSignatureValue(item.signatureName === "Name missing" ? "" : item.wipStamp && item.signatureName.endsWith(item.wipStamp) ? item.signatureName.slice(0, -item.wipStamp.length) : item.signatureName);
   }
 
   function cancelSignatureEdit() {
@@ -500,23 +503,28 @@ export default function WipPage() {
               <div className={styles.signedByGroup}>
                 <fieldset className={styles.methodSelector} disabled={busy}>
                   <legend>Sign-out method</legend>
+                  <label className={`${styles.methodOption} ${signoutMethod === "bulkV2" ? styles.methodActive : ""}`}>
+                    <input type="radio" name="signout-method" value="bulkV2" checked={signoutMethod === "bulkV2"} onChange={() => setSignoutMethod("bulkV2")}/>
+                    <span><strong>Bulk v2</strong><small>Direct API · all tracking numbers</small></span>
+                  </label>
                   <label className={`${styles.methodOption} ${signoutMethod === "individual" ? styles.methodActive : ""}`}>
                     <input type="radio" name="signout-method" value="individual" checked={signoutMethod === "individual"} onChange={() => setSignoutMethod("individual")}/>
-                    <span><strong>Individual</strong><small>Search Package · one Save per ID</small></span>
+                    <span><strong>Individual</strong><small>Legacy · one Save per ID</small></span>
                   </label>
                   <label className={`${styles.methodOption} ${signoutMethod === "batch" ? styles.methodActive : ""}`}>
                     <input type="radio" name="signout-method" value="batch" checked={signoutMethod === "batch"} onChange={() => setSignoutMethod("batch")}/>
-                    <span><strong>Batch</strong><small>Get Signature · one Save for all selected IDs</small></span>
+                    <span><strong>Batch</strong><small>Legacy · one shared signature</small></span>
                   </label>
                 </fieldset>
                 <div className={styles.assignedInfo}>
-                  {signoutMethod === "batch" ? "One Signed By name applies to the selected IDs (1–30). A single ID may include multiple tracking numbers." : "Each item uses its own Signed By value from Collect."}
+                  {signoutMethod === "bulkV2" ? "1–200 IDs · automatic parallel sign-out" : signoutMethod === "batch" ? "One Signed By name applies to the selected IDs (1–30). A single ID may include multiple tracking numbers." : "Each item uses its own Signed By value from Collect."}
                 </div>
-                {batchRequiresOverride && !overrideSignedBy && (
+                {mixedTimes && <div className={styles.batchWarning} role="alert">Different WIP times. Use Bulk v2 to keep each timestamp.</div>}
+                {!mixedTimes && batchRequiresOverride && !overrideSignedBy && (
                   <div className={styles.batchWarning} role="alert">Selected items have different Signed By names. Enable the override below before using Batch.</div>
                 )}
                 {batchSelectionInvalid && (
-                  <div className={styles.batchWarning} role="status">Batch supports 1–30 selected Internal IDs.</div>
+                  <div className={styles.batchWarning} role="status">Select 1–{selectionLimit} Internal IDs.</div>
                 )}
                 <label className={styles.overrideToggle}>
                   <input
@@ -543,7 +551,7 @@ export default function WipPage() {
                 )}
               </div>
               <div className={styles.batchActions}>
-                <button type="button" className={styles.primaryButton} onClick={signOutSelected} disabled={busy || batchSelectionInvalid || (batchRequiresOverride && !overrideSignedBy) || (overrideSignedBy && !signedBy.trim())}>{queueing ? "Queueing…" : signoutMethod === "batch" ? `Batch Sign Out ${selected.size}` : `Sign Out ${selected.size}`}</button>
+                <button type="button" className={styles.primaryButton} onClick={signOutSelected} disabled={busy || mixedTimes || batchSelectionInvalid || (batchRequiresOverride && !overrideSignedBy) || (overrideSignedBy && !signedBy.trim())}>{queueing ? "Queueing…" : signoutMethod === "batch" ? `Batch Sign Out ${selected.size}` : signoutMethod === "bulkV2" ? `Bulk v2 · ${selected.size}` : `Sign Out ${selected.size}`}</button>
                 <button type="button" className={styles.dangerButton} onClick={removeSelected} disabled={busy}>{removing ? "Removing…" : `Remove ${selected.size}`}</button>
               </div>
             </div>
@@ -612,7 +620,7 @@ export default function WipPage() {
                                 </div>
                               ) : (
                                 <div className={styles.signatureInline}>
-                                  <span className={styles.signatureLabel} title={`Signed By: ${item.signatureName}`}>Signed By: {item.signatureName}{item.automationMethod === "batch" && LOCKED_STATUSES.has(item.automationStatus) ? ` · Batch (${item.automationBatchIds?.length || "?"} IDs)` : ""}</span>
+                                  <span className={styles.signatureLabel} title={`Signed By: ${item.signatureName}`}>Signed By: {item.signatureName}{item.automationMethod !== "individual" && LOCKED_STATUSES.has(item.automationStatus) ? ` · ${item.automationMethod === "bulkV2" ? "Bulk v2" : "Batch"} (${item.automationBatchIds?.length || "?"} IDs)` : ""}</span>
                                   {!locked && !isEditing && (
                                     <button
                                       type="button"
@@ -630,7 +638,7 @@ export default function WipPage() {
                               <span className={`${styles.statusPill} ${styles[info.tone]}`}><span className={styles.statusDot}/>{info.label}</span>
                               {item.automationStatus === "queued" && <>
                                 <small className={styles.statusTiming}>{activeMinutes === null ? "Awaiting worker" : `Waiting ${activeMinutes}m`}{queuedLong ? " · Check worker" : ""}</small>
-                                <button type="button" className={styles.rowQuickAction} disabled={busy} onClick={() => cancelQueued(item)}>{cancelingId === id ? "Canceling…" : item.automationMethod === "batch" ? "Cancel batch" : "Cancel job"}</button>
+                                <button type="button" className={styles.rowQuickAction} disabled={busy} onClick={() => cancelQueued(item)}>{cancelingId === id ? "Canceling…" : item.automationMethod !== "individual" ? "Cancel batch" : "Cancel job"}</button>
                               </>}
                               {item.automationStatus === "processing" && <small className={styles.statusTiming} title={item.automationStage || "Worker running"}>{item.automationStage || "Worker running"}</small>}
                               {item.automationStatus === "failed" && <button type="button" className={styles.rowQuickAction} disabled={busy} onClick={() => returnFailed(item)}>Return to Waiting</button>}
@@ -661,7 +669,7 @@ export default function WipPage() {
                                 <div className={styles.recoveryActions}>
                                   <p>Not yet started. Canceling is permitted only while this job is still queued.</p>
                                   <button type="button" className={styles.secondaryAction} onClick={() => cancelQueued(item)} disabled={busy}>
-                                    {cancelingId === id ? "Canceling…" : item.automationMethod === "batch" ? "Cancel entire queued batch" : "Cancel queued job"}
+                                    {cancelingId === id ? "Canceling…" : item.automationMethod !== "individual" ? "Cancel entire queued batch" : "Cancel queued job"}
                                   </button>
                                 </div>
                               )}

@@ -94,7 +94,7 @@ async function saveJob(job) {
 }
 
 async function processJob(job) {
-  if (job.method === "batch") {
+  if (job.method === "batch" || job.method === "bulkV2") {
     await processBatchJob(job);
     return;
   }
