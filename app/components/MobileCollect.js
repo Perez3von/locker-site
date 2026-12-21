@@ -3,7 +3,8 @@ import {useEffect,useMemo,useRef,useState} from "react";
 import {useOfflineRuntime} from "../../lib/useOfflineRuntime";
 import {subscribeToWip} from "../../lib/firebase";
 import {pendingEntries,queueWip,notifyQueueChanged,readStoredDraft,writeStoredDraft} from "../../lib/offlineQueue";
-import {inspectScans,validId,scanInput} from "../../lib/scanIds";
+import {useScanInput} from "../../lib/useScanInput";
+import {cleanScans,validId} from "../../lib/scanIds";
 import {Dialog,Icon,IdField,NameField,RowButtons,Top} from "./Handheld";
 import s from "./Handheld.module.css";
 
@@ -24,7 +25,6 @@ export default function MobileCollect(){
   const [value,setValue]=useState("");
   const [target,setTarget]=useState("");
   const [message,setMessage]=useState("");
-  const [storageNotice,setStorageNotice]=useState("");
   const [error,setError]=useState("");
   const [warning,setWarning]=useState("");
   const [busy,setBusy]=useState(false);
@@ -33,7 +33,6 @@ export default function MobileCollect(){
   const sending=useRef(false);
   const saved=useRef(0);
   const scanRef=useRef(null);
-  const autoBreak=useRef(false);
 
   useEffect(()=>{
     let live=true;
@@ -53,8 +52,9 @@ export default function MobileCollect(){
       setIds([...new Set((Array.isArray(data)?data:[]).map(String))].filter(id=>!queued.has(id)));
       setWaiting([...queued]);
       if(typeof local.scan==="string" && local.scan) {
-        setRaw(local.scan);
-        setMessage("Unfinished scans saved. Open Scan items to continue.");
+        const restored=cleanScans(local.scan,Array.isArray(data)?data:[],queued);
+        setRaw(restored);
+        if(restored)setMessage("Unfinished scans saved. Open Scan items to continue.");
       }
       setReady(true);
     })();
@@ -94,50 +94,40 @@ export default function MobileCollect(){
   }
   useEffect(()=>{
     if(!lastSync || Date.now()-lastSync.at>30000)return;
-    if(lastSync.skipped)setStorageNotice(lastSync.skipped+" already on file · not added again");
-    else if(lastSync.added)setMessage(countText(lastSync.added)+" sent to WIP");
-    const timer=setTimeout(()=>setStorageNotice(""),5500);
-    return ()=>clearTimeout(timer);
+    if(lastSync.added)setMessage(countText(lastSync.added)+" sent to WIP");
   },[lastSync]);
   const blocked=useMemo(()=>new Set([...wip,...waiting]),[wip,waiting]);
-  const scans=useMemo(()=>inspectScans(raw,ids,blocked),[raw,ids,blocked]);
-  const typing=scans.invalid.length===1 && /^\d{1,6}$/.test(scans.last) && !/[\s,;]$/.test(raw);
+  const finished=cleanScans(raw.slice(0,raw.lastIndexOf("\n")+1),ids,blocked);
+  const scans=finished.trim() ? finished.trim().split("\n") : [];
   const chosen=selected?ids.filter(id=>selected.has(id)):ids;
   const invalid=chosen.filter(id=>!validId(id)||blocked.has(id));
-  const changeText=text=>{setMessage("");setRaw(text);persist(ids,text);setError("");};
-  function handleScan(event){
-    const field=event.target;
-    const next=scanInput(raw,field.value,field.selectionStart);
-    autoBreak.current=next.endsWith("\n") && !field.value.endsWith("\n");
-    changeText(next);
-    if(autoBreak.current && scanRef.current){
-      requestAnimationFrame(()=>{
-        const el=scanRef.current;
-        if(el && el.value===next)el.scrollTop=el.scrollHeight;
-      });
-    }
+  function changeText(text){
+    setMessage("");setRaw(text);setError("");
+    const complete=text.slice(0,text.lastIndexOf("\n")+1);
+    if(complete!==raw.slice(0,raw.lastIndexOf("\n")+1)) persist(ids,complete);
   }
-  function acceptScans(){
-    if(scans.invalid.length){
-      setError("Correct or remove the highlighted ID. Use 7 digits.");
-      const field=scanRef.current;
-      if(field){
-        const token=[...raw.matchAll(/[^\s,;]+/g)].find(m=>!validId(m[0]));
-        field.focus();
-        if(token)field.setSelectionRange(token.index,token.index+token[0].length);
-      }
-      return;
+  const scanner=useScanInput(raw,changeText,ids,blocked);
+  useEffect(()=>{
+    if(!ready || !raw)return;
+    const cut=raw.lastIndexOf("\n")+1;
+    if(finished!==raw.slice(0,cut)){
+      setRaw(finished+raw.slice(cut));
+      persist(ids,finished);
     }
-    update([...ids,...scans.ids],"");
+  },[ready,raw,finished,ids]);
+  function acceptScans(){
+    const accepted=scanner.finish().trim().split("\n").filter(Boolean);
+    if(!accepted.length)return;
+    update([...ids,...accepted],"");
     close();setSelected(null);
-    setMessage(countText(scans.ids.length)+" added"+(scans.duplicates.length?" · "+scans.duplicates.length+" skipped":""));
+    setMessage(countText(accepted.length)+" added");
   }
   function requestRemove(list){setTarget(list);open("remove");}
   function remove(){
     const gone=new Set(target);
     update(ids.filter(id=>!gone.has(id)));
     setSelected(null);close();
-    setMessage((target.length===1?target[0]:countText(target.length))+" removed");
+    setMessage("");
   }
   function edit(){
     const id=value.trim();
@@ -165,8 +155,7 @@ export default function MobileCollect(){
       setSelected(null);setReview(null);
       if(!remember && !remaining.length)setName("");
       close();
-      setMessage(countText(result.queued.length)+(online?" queued for WIP":" saved in Pending")+
-        (result.alreadyQueued.length?" · "+result.alreadyQueued.length+" already pending":""));
+      if(result.queued.length)setMessage(countText(result.queued.length)+(online?" queued for WIP":" saved in Pending"));
       notifyQueueChanged();
     }catch(err){setError(err.message||"Could not queue items. Your draft is still here.");}
     finally{sending.current=false;setBusy(false);}
@@ -175,7 +164,7 @@ export default function MobileCollect(){
   const verifying=<label className={s.switch}>Verify ID before sending to WIP
     <input type="checkbox" role="switch" checked={false} onChange={()=>setError("ID verification isn’t available yet. This option stays off.")}/>
   </label>;
-  const notice=storageError||warning||storageNotice||(lastSync?.failed && pending?"Sync failed. Check Pending.":"");
+  const notice=storageError||warning||(lastSync?.failed && pending?"Sync failed. Check Pending.":"");
   const canReview=ready && !raw.trim() && chosen.length>0 && !invalid.length && !!name.trim() && !storageError;
   return <main className={s.screen}>
     <Top tab="Collect" pending={pending} online={online}/>
@@ -194,56 +183,42 @@ export default function MobileCollect(){
 
       {ids.length>0&&<>
         <div className={s.title}><h2>{selected?selected.size+" selected":"Scanned items"}</h2>
-          <button className={s.link} onClick={()=>setSelected(selected?null:new Set())}>{selected?"Cancel":"Select"}</button>
+          <button className={s.link} onClick={()=>{setMessage("");setSelected(selected?null:new Set());}}>{selected?"Cancel":"Select"}</button>
         </div>
-        {selected?.size>0&&<button className={s.warnButton} onClick={()=>requestRemove(chosen)}>Remove selected ({chosen.length})</button>}
         <ul className={s.list}>{ids.map(id=><li key={id}>
           <div className={s.row}>
-            <label className={s.number}>{selected&&<input type="checkbox" checked={selected.has(id)} onChange={()=>{
-              const next=new Set(selected); if(next.has(id))next.delete(id);else next.add(id);setSelected(next);
-            }}/>}{id}</label>
-            <RowButtons id={id} edit={()=>{setTarget(id);setValue(id);open("edit");}} remove={()=>requestRemove([id])}/>
+            {selected ? <label className={s.selectRow}>
+              {id}<input type="checkbox" checked={selected.has(id)} onChange={()=>{
+                const next=new Set(selected); if(next.has(id))next.delete(id);else next.add(id);setSelected(next);
+              }}/>
+            </label> : <>
+              <span className={s.number}>{id}</span>
+              <RowButtons id={id} edit={()=>{setTarget(id);setValue(id);open("edit");}} remove={()=>requestRemove([id])}/>
+            </>}
           </div>
           {(!validId(id)||blocked.has(id))&&<div className={s.error}>{!validId(id)?"Needs 7 digits":"Already in WIP or Pending"}</div>}
         </li>)}</ul>
       </>}
     </div>
     <div className={s.dock}>
-      <div role="status" aria-live="polite">{message&&<div className={s.success}>{message}</div>}</div>
-      <button className={s.primary} disabled={!canReview} onClick={()=>{setReview([...chosen]);open("review");}}>
-      Review &amp; send to WIP{chosen.length?" ("+chosen.length+")":""} <Icon name="arrow"/>
-    </button></div>
-
-    {modal==="scan"&&<Dialog title="Scan items" tall close={close} cancel="Close" label="Done scanning" action={acceptScans} disabled={!!scans.invalid.length || (!scans.ids.length && !scans.duplicates.length)} error={error}
-      tools={<button type="button" className={s.link} onClick={()=>open("scanOptions")}>Options</button>}>
-      <div className={s.total} aria-live="polite" aria-atomic="true"><strong>{ids.length+scans.ids.length}</strong> total · {scans.ids.length} new</div>
-      <div className={s.feedback} role="status">
-        {!raw&&message&&<div className={s.success}>{message}</div>}
-        {typing && <div>{scans.last.length} of 7 digits</div>}
-        {!typing && scans.invalid.length>0 && <div className={s.error}>Needs 7 digits · {scans.invalid.slice(0,3).map(id=>id.slice(0,18)).join(", ")}{scans.invalid.length>3?" …":""}</div>}
-        {scans.duplicates.length>0 && <div className={s.caution}>{scans.duplicates.length} repeated or already queued · skipped</div>}
-        {scans.ids.length>0&&<div className={s.success}>✓ Last added {scans.ids.at(-1)}</div>}
+      <div role="status" aria-live="polite" className={s.toast}>{!selected&&message&&<div className={s.success}>{message}</div>}</div>
+      <div className={selected?s.selectionActions:undefined}>
+        {selected&&<button className={s.danger} disabled={!chosen.length} onClick={()=>requestRemove(chosen)}>Remove ({chosen.length})</button>}
+        <button className={s.primary} disabled={!canReview} onClick={()=>{setReview([...chosen]);open("review");}}>
+          {selected?"Review":<>Review &amp; send to WIP{chosen.length?" ("+chosen.length+")":""} <Icon name="arrow"/></>}
+        </button>
       </div>
-      <label className={s.scanField}>7-digit IST IDs
+    </div>
+
+    {modal==="scan"&&<Dialog title="Scan items" tall close={()=>{scanner.finish();close();}} cancel="Close" label="Done scanning" action={acceptScans} disabled={!scans.length} error={error}
+      tools={<button type="button" className={s.link} onClick={()=>{scanner.finish();open("scanOptions");}}>Options</button>}>
+      <div className={s.total} aria-live="polite" aria-atomic="true"><strong>{ids.length+scans.length}</strong> total · {scans.length} new</div>
+      <label className={s.scanField}>
+        <span className={s.scanStatus} role="status">{scans.length?"✓ Last added "+scans.at(-1):"7-digit IST IDs"}</span>
         <textarea ref={scanRef} data-focus inputMode="numeric" spellCheck={false} autoComplete="off"
-          placeholder="Scan or paste IDs" value={raw} aria-invalid={!typing && scans.invalid.length>0} onChange={handleScan}
-          onKeyDown={event=>{
-            if(event.shiftKey || event.ctrlKey || event.metaKey || event.nativeEvent?.isComposing)return;
-            if(event.key!=="Tab" && event.key!=="Enter")return;
-            const el=event.currentTarget;
-            if(el.selectionStart!==raw.length || el.selectionEnd!==raw.length)return;
-            // Hardware scanners may send Enter or Tab after the automatic break.
-            // Only consume one suffix so keyboard users can still tab away.
-            if(autoBreak.current && raw.endsWith("\n")){
-              autoBreak.current=false;
-              event.preventDefault();
-              return;
-            }
-            if(event.key==="Tab" && raw && !raw.endsWith("\n")){
-              event.preventDefault();
-              changeText(raw+"\n");
-            }
-          }}/>
+          aria-label="7-digit IST IDs" placeholder="Scan or paste IDs" value={raw}
+          onChange={scanner.onChange} onPaste={scanner.onPaste}
+          onBlur={scanner.onBlur} onKeyDown={scanner.onKeyDown}/>
       </label>
     </Dialog>}
     {modal==="scanOptions"&&<Dialog title="Scan options" close={()=>open("scan")} cancel="Back to scanning" error={error}>
@@ -251,7 +226,7 @@ export default function MobileCollect(){
       <button type="button" disabled={!raw.trim()} className={s.warnButton} onClick={()=>open("discard")}>Clear all scans</button>
     </Dialog>}
     {modal==="discard"&&<Dialog title="Clear all new scans?" close={()=>open("scan")} label="Clear all" danger action={()=>{
-      update(ids,"");open("scan");setMessage("Scan list cleared");
+      update(ids,"");open("scan");
     }}><p>Only the current scan list will be cleared. Items already added to Collect will stay.</p></Dialog>}
     {modal==="signature"&&<Dialog title="Signature" close={close} action={signature} label="Save signature" error={error}>
       <NameField value={value} onChange={setValue}/>

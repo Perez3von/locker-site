@@ -62,7 +62,7 @@ export default function Pending(){
       }else{
         await changePending(entry,mode==="remove"?null:{internalId:key,signatureName:name});
       }
-      setMode("");setNotice(key+(mode==="remove"?" removed":mode==="new"?" queued":" updated"));
+      setMode("");setNotice(mode==="remove"?"":key+(mode==="new"?" queued":" updated"));
     }catch(err){setError(err.message||"Could not update Pending.");}
     finally{setBusy(false);}
   }
@@ -88,7 +88,6 @@ export default function Pending(){
         {notice&&<div className={s.success}>{notice}</div>}
         {!online&&entries.length>0&&<div className={s.caution}>Waiting for internet</div>}
         {online&&lastSync?.failed>0&&entries.length>0&&<div className={s.error}>{lastSync.error||"Could not sync. Try Sync now."}</div>}
-        {lastSync?.skipped>0&&<p>Last sync · {lastSync.skipped} already on file</p>}
       </div>
       {loading?<p>Loading…</p>:!entries.length&&!problem&&!storageError?<p className={s.empty}>No items waiting to sync</p>:null}
       <ul className={s.list}>{entries.map(row=><li key={row.internalId}>

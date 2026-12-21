@@ -6,7 +6,8 @@ import { useOfflineRuntime } from "../lib/useOfflineRuntime";
 import { notifyQueueChanged, queueWip, pendingEntries, readStoredDraft, writeStoredDraft } from "../lib/offlineQueue";
 
 import MobileCollect from "./components/MobileCollect";
-import { validId, scanInput } from "../lib/scanIds";
+import {useScanInput} from "../lib/useScanInput";
+import { validId } from "../lib/scanIds";
 import BarcodeCamera from "./components/BarcodeCamera";
 
 import controls from "./CollectControls.module.css";
@@ -448,189 +449,28 @@ function DesktopCollect() {
 
 
 
+  const scanner=useScanInput(input,setInput,draftIds,wipIdSet);
+
   function stageIds(text) {
-
-    const parsed = parseIds(text);
-
-
-
-    if (parsed.length === 0) return;
-
-
-
-    const existingDraft = new Set(draftIds);
-
-
-
-    const added = [];
-
-
-
-    let alreadyWip = 0;
-
-    let alreadyDraft = 0;
-
-
-
-    parsed.forEach((id) => {
-
-      if (wipIdSet.has(id)) {
-
-        alreadyWip++;
-
-        return;
-
-      }
-
-
-
-      if (existingDraft.has(id)) {
-
-        alreadyDraft++;
-
-        return;
-
-      }
-
-
-
-      existingDraft.add(id);
-
-      added.push(id);
-
-    });
-
-
-
-    if (added.length > 0) {
-
-      setDraftIds((current) => [
-
-        ...current,
-
-        ...added,
-
-      ]);
-
-    }
-
-
-
-    const parts = [];
-
-
-
-    if (added.length) {
-
-      parts.push(`${added.length} ready`);
-
-    }
-
-
-
-    if (alreadyWip) {
-
-      parts.push(
-
-        `${alreadyWip} already in WIP`
-
-      );
-
-    }
-
-
-
-    if (alreadyDraft) {
-
-      parts.push(
-
-        `${alreadyDraft} already staged`
-
-      );
-
-    }
-
-
-
-    showMessage(
-
-      parts.join(" · ") || "No new IDs"
-
-    );
-
+    const added=parseIds(text).filter(id=>validId(id)&&!wipIdSet.has(id)&&!draftIds.includes(id));
+    if(!added.length)return;
+    setDraftIds(current=>[...new Set([...current,...added])]);
+    showMessage(added.length+" ready");
   }
-
-
 
   function handleStage() {
-
-    if (!input.trim()) return;
-
-
-
-    if (parseIds(input).some(id => !validId(id))) return showMessage("Enter only 7-digit IST IDs.", "error");
-    stageIds(input);
-
-
-
+    stageIds(scanner.finish());
     setInput("");
-
-
-
-    requestAnimationFrame(() => {
-
-      inputRef.current?.focus();
-
-    });
-
+    requestAnimationFrame(()=>inputRef.current?.focus());
   }
-
-
-
-  /* =======================================================
-
-     SCANNER ENTER
-
-  ======================================================= */
-
-
 
   function handleKeyDown(event) {
-
-    if (
-
-      event.key !== "Enter" ||
-
-      event.shiftKey
-
-    ) {
-
-      return;
-
-    }
-
-
-
-    const parsed = parseIds(input);
-
-
-
-    if (parsed.length === 1) {
-
-      event.preventDefault();
-
-
-
-      if (!validId(parsed[0])) return showMessage("Enter only 7-digit IST IDs.", "error");
-      stageIds(input);
-
+    const complete=scanner.onKeyDown(event);
+    if(complete && parseIds(complete).length===1){
+      stageIds(complete);
       setInput("");
-
     }
-
   }
-
-
 
   function acceptCameraId(value) {
 
@@ -772,7 +612,7 @@ function DesktopCollect() {
 
 
 
-    showMessage("Collection cleared");
+    setMessage("");
 
 
 
@@ -937,13 +777,13 @@ function DesktopCollect() {
 
 
 
-      {(pending > 0 || storageError || (lastSync && Date.now() - lastSync.at < 180000 && (lastSync.added || lastSync.skipped || lastSync.failed))) && (
+      {(pending > 0 || storageError || (lastSync && Date.now() - lastSync.at < 180000 && (lastSync.added || lastSync.failed))) && (
         <div role="status" aria-live="polite" style={{ padding: "9px 16px", background: "#f4f6f8", color: "#233343", fontSize: 13, textAlign: "center" }}>
           {storageError ? `Offline storage unavailable: ${storageError}. Do not close this page with unsent IDs.` : (
             <>
               {pending > 0 && <span>{pending} ID{pending === 1 ? "" : "s"} saved on this device · {online ? "syncing automatically" : "waiting for internet"}</span>}
-              {lastSync && Date.now() - lastSync.at < 180000 && (lastSync.added > 0 || lastSync.skipped > 0) && (
-                <span>{pending > 0 ? " · " : ""}{lastSync.added > 0 ? `${lastSync.added} sent to WIP` : ""}{lastSync.added > 0 && lastSync.skipped > 0 ? " · " : ""}{lastSync.skipped > 0 ? `${lastSync.skipped} already existed` : ""}</span>
+              {lastSync && Date.now() - lastSync.at < 180000 && lastSync.added > 0 && (
+                <span>{pending > 0 ? " · " : ""}{lastSync.added > 0 ? `${lastSync.added} sent to WIP` : ""}</span>
               )}
               {lastSync?.failed > 0 && <span> · Sync could not finish; pending IDs will retry</span>}
             </>
@@ -1131,7 +971,7 @@ function DesktopCollect() {
 
             value={input}
 
-            onChange={event=>setInput(scanInput(input,event.target.value,event.target.selectionStart))}
+            onChange={scanner.onChange} onPaste={scanner.onPaste} onBlur={scanner.onBlur}
 
             onKeyDown={handleKeyDown}
 
@@ -1271,7 +1111,7 @@ function DesktopCollect() {
 
                     {CAMERA_ENABLED && <button className="chip-remove" title="Rescan ID" aria-label={`Rescan ${id}`} onClick={() => { setRescanId(id); setCameraOpen(true); }}>▣</button>}
 
-                    <button className="chip-remove" onClick={() => removeDraft(id)} aria-label={`Remove ${id}`}>×</button>
+                    {!selectedIds.size && <button className="chip-remove" onClick={() => removeDraft(id)} aria-label={`Remove ${id}`}>×</button>}
 
                   </div>
 
